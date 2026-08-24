@@ -1,6 +1,9 @@
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Depends
+from fastapi.security import OAuth2PasswordRequestForm
 from database import crear_tablas, get_connection
-from models import TipoHurto, Hurto
+from models import TipoHurto, Hurto, UsuarioRegistro, Token
+from auth import hash_password, verify_password, crear_token, obtener_usuario_actual
+import psycopg
 
 app = FastAPI(
     title="API de Hurtos",
@@ -16,8 +19,51 @@ def inicio():
     return {"mensaje": "API de Hurtos funcionando"}
 
 
+@app.post("/registro")
+def registrar_usuario(usuario: UsuarioRegistro):
+    conn = get_connection()
+    cursor = conn.cursor()
+
+    password_hash = hash_password(usuario.password)
+
+    try:
+        cursor.execute(
+            "INSERT INTO usuarios (username, password_hash) VALUES (%s, %s) RETURNING id",
+            (usuario.username, password_hash)
+        )
+        nuevo_id = cursor.fetchone()[0]
+        conn.commit()
+    except psycopg.errors.UniqueViolation:
+        conn.rollback()
+        cursor.close()
+        conn.close()
+        raise HTTPException(status_code=400, detail="Ese nombre de usuario ya existe")
+
+    cursor.close()
+    conn.close()
+    return {"mensaje": "Usuario registrado", "id": nuevo_id}
+
+
+@app.post("/login", response_model=Token)
+def login(form_data: OAuth2PasswordRequestForm = Depends()):
+    conn = get_connection()
+    cursor = conn.cursor()
+
+    cursor.execute("SELECT username, password_hash FROM usuarios WHERE username = %s", (form_data.username,))
+    user = cursor.fetchone()
+
+    cursor.close()
+    conn.close()
+
+    if not user or not verify_password(form_data.password, user[1]):
+        raise HTTPException(status_code=401, detail="Credenciales inválidas")
+
+    token = crear_token(data={"sub": user[0]})
+    return {"access_token": token, "token_type": "bearer"}
+
+
 @app.post("/tipos-hurto")
-def crear_tipo_hurto(tipo: TipoHurto):
+def crear_tipo_hurto(tipo: TipoHurto, usuario_actual: dict = Depends(obtener_usuario_actual)):
     conn = get_connection()
     cursor = conn.cursor()
 
@@ -98,7 +144,7 @@ def obtener_tipo_hurto(idTipo: int):
 
 
 @app.put("/tipos-hurto/{idTipo}")
-def actualizar_tipo_hurto(idTipo: int, tipo: TipoHurto):
+def actualizar_tipo_hurto(idTipo: int, tipo: TipoHurto, usuario_actual: dict = Depends(obtener_usuario_actual)):
     conn = get_connection()
     cursor = conn.cursor()
 
@@ -129,7 +175,7 @@ def actualizar_tipo_hurto(idTipo: int, tipo: TipoHurto):
 
 
 @app.delete("/tipos-hurto/{idTipo}")
-def eliminar_tipo_hurto(idTipo: int):
+def eliminar_tipo_hurto(idTipo: int, usuario_actual: dict = Depends(obtener_usuario_actual)):
     conn = get_connection()
     cursor = conn.cursor()
 
@@ -173,7 +219,7 @@ def eliminar_tipo_hurto(idTipo: int):
 
 
 @app.post("/hurtos")
-def crear_hurto(hurto: Hurto):
+def crear_hurto(hurto: Hurto, usuario_actual: dict = Depends(obtener_usuario_actual)):
     conn = get_connection()
     cursor = conn.cursor()
 
@@ -306,7 +352,7 @@ def obtener_hurto(id: int):
 
 
 @app.put("/hurtos/{id}")
-def actualizar_hurto(id: int, hurto: Hurto):
+def actualizar_hurto(id: int, hurto: Hurto, usuario_actual: dict = Depends(obtener_usuario_actual)):
     conn = get_connection()
     cursor = conn.cursor()
 
@@ -372,7 +418,7 @@ def actualizar_hurto(id: int, hurto: Hurto):
 
 
 @app.delete("/hurtos/{id}")
-def eliminar_hurto(id: int):
+def eliminar_hurto(id: int, usuario_actual: dict = Depends(obtener_usuario_actual)):
     conn = get_connection()
     cursor = conn.cursor()
 
